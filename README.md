@@ -1,6 +1,6 @@
 # HR Policy RAG Assistant
 
-An HR policy assistant built with **Python + FastAPI** following the two-flow RAG design from the inaraX Masterclass: it answers employee questions using the company's **actual policies**, showing the source for every answer — and it refuses to guess when the policies don't cover a question.
+An HR policy assistant built with **Python + FastAPI** following the two-flow RAG design from the inaraX Masterclass (Parts 2 + 5): it answers employee questions using the company's **actual policies**, showing the source for every answer — and it refuses to guess when the policies don't cover a question.
 
 **No API key required.** Retrieval uses a local TF-IDF embedding index, and answers are extractive (quoted from the policy with citations). OpenAI embeddings / LLM generation are optional, enabled only via environment variables.
 
@@ -16,17 +16,25 @@ FLOW 1 — Prepare the documents (when a policy is added, changed or withdrawn)
 
 FLOW 2 — Answer a question (each time an employee asks)
 
-  Employee question ──► search index ──► relevant passages ──► cited answer
-                                            (top-k, scored)     or honest
-                                                                "not in the policies"
+  Question + role ──► access-filtered ──► reranking ──► prompt ──► generation
+                      search (current      (best section   builder    (extractive /
+                      versions only)       first)                     optional LLM)
+                                                                        │
+                      query log ◄── cited answer (document, section, version)
+                      (sources +    or honest "not in the policies"
+                       versions)
 ```
 
 Key design points:
 
 - **One shared search index.** Flow 1 keeps it current whenever a policy changes; Flow 2 only reads it.
 - **Withdrawn policies are removed from the index**, so they can never be cited again.
-- **Updated policies replace their old chunks** — employees never get last year's leave allowance.
-- **Every answer cites its source** (document + section + excerpt + relevance score).
+- **Versioning:** updating a policy publishes version N+1 and retires version N; the index holds only the current version, so a question asked right after an update gets the new rule, cited as e.g. "Leave Policy v2".
+- **Access rules:** each policy declares `allowed_roles` (employee / contractor / manager / hr). Search filters by role *before* reranking and generation, so a contractor asking about the restricted Bonus Policy never retrieves it and gets an honest "could not find this" instead of a guess.
+- **Reranking** re-orders the permitted passages so the section that answers the question (e.g. Leave Carryover) ranks above loosely related ones (e.g. Sick Leave).
+- **Prompt builder + generation:** system instructions + question + top passages (labelled with document/section/version) feed extractive generation by default, or an optional LLM.
+- **Query log:** every question is logged with role, sources used (with versions) and answer — including "no permitted source" gaps for HR to spot.
+- **Every answer cites its source** (document + version + section + excerpt + scores).
 - **No hallucination path:** if retrieval scores are too weak, the assistant says it could not find the answer and directs the employee to HR.
 
 ## Quick start
@@ -37,7 +45,7 @@ pip install -r requirements.txt
 uvicorn app.main:app --reload
 ```
 
-Open http://127.0.0.1:8000/docs — 4 sample policies (leave, expenses, travel, workplace safety) are indexed automatically on startup.
+Open http://127.0.0.1:8000/docs — 5 sample policies (leave with carryover, expenses, travel, workplace safety, and a restricted bonus policy) are indexed automatically on startup.
 
 No server needed for a quick look:
 
@@ -55,13 +63,14 @@ docker build -t hr-policy-rag . && docker run -p 8000:8000 hr-policy-rag
 
 | Endpoint | Flow | Purpose |
 |---|---|---|
-| `POST /documents` | 1 | Add a policy (JSON: title, content) → reindex job |
+| `POST /documents` | 1 | Add a policy (title, content, allowed_roles) → reindex job |
 | `POST /documents/upload` | 1 | Upload a `.txt` / `.md` / `.pdf` policy |
-| `PUT /documents/{id}` | 1 | Update a policy → old chunks replaced |
+| `PUT /documents/{id}` | 1 | Update a policy → new version, old version retired |
 | `POST /documents/{id}/withdraw` | 1 | Withdraw a policy → removed from index |
-| `GET /documents` | — | List policies with status and version |
+| `GET /documents` | — | List policies with status, version, retired versions, allowed_roles |
 | `GET /jobs` | 1 | Reindex job history (queued/running/done/failed) |
-| `POST /ask` | 2 | Ask a question → grounded answer + citations |
+| `POST /ask` | 2 | Ask a question as a role → grounded answer + versioned citations |
+| `GET /query-logs` | 2 | Query log: question, role, sources + versions, answer |
 | `GET /health` | — | Index stats (documents, chunks, embedder) |
 
 Example:
@@ -73,9 +82,9 @@ curl -X POST localhost:8000/ask -H "Content-Type: application/json" \
 
 ```json
 {
-  "question": "How many days of annual leave do I get?",
-  "answer": "Every full-time employee receives 20 days of paid annual leave per year... [1] (Leave Policy, section: Annual Leave)",
-  "citations": [{"document_title": "Leave Policy", "section": "Annual Leave", "score": 0.42, "...": "..."}],
+  "question": "How many leave days can I carry into next year?",
+  "answer": "Employees may carry over up to 5 unused annual leave days... [1] (Leave Policy v1, section: Leave Carryover)",
+  "citations": [{"document_title": "Leave Policy", "section": "Leave Carryover", "version": 1, "score": 0.42, "rerank_score": 0.9, "...": "..."}],
   "grounded": true
 }
 ```
@@ -96,20 +105,23 @@ The LLM is instructed to answer **only** from the retrieved passages and cite th
 python -m pytest -q
 ```
 
-13 tests cover both flows: indexing, section-aware chunking, update replacing old text, withdrawn policies never being cited, grounded cited answers, and refusing to guess on unknown topics.
+25 tests cover both flows plus the Part 5 scenarios: indexing, section-aware chunking, version increment + retired versions, a question right after an update using only the new version, contractor excluded from the restricted bonus policy while employee/manager/hr are allowed, carryover reranked first, prompt building, query logging (including no-permitted-source), withdrawn policies never being cited, and refusing to guess.
 
 ## Project structure
 
 ```
 app/
   main.py        FastAPI endpoints (Flow 1 + Flow 2)
-  service.py     RagService: reindex jobs + cited answering
+  service.py     RagService: reindex jobs + search/rerank/prompt/generate/log
+  reranker.py    lexical reranking of permitted passages
+  prompt.py      prompt builder (instructions + question + passages)
+  generation.py  extractive answers / optional LLM generation
   parser.py      .txt/.md/.pdf -> text
   chunker.py     section-aware chunking with overlap
   embeddings.py  TF-IDF (default) / hash / OpenAI (optional)
   index.py       shared search index
-  models.py      Document, Chunk, ReindexJob, Answer, Citation
-data/policies/   sample HR policies (leave, expenses, travel, safety)
+  models.py      Document (version, retired, allowed_roles), Chunk, Citation, QueryLog
+data/policies/   sample policies (leave+carryover, expenses, travel, safety, restricted bonus)
 tests/           flow + API tests
 demo.py          CLI demo
 Dockerfile
@@ -119,7 +131,7 @@ Dockerfile
 
 - Move reindex jobs to a queue (Celery/RQ) so uploads return immediately.
 - Swap the in-memory index for pgvector/Qdrant behind the same `SearchIndex` interface.
-- Persist documents/jobs in PostgreSQL; add HR-only auth on Flow 1 endpoints.
+- Persist documents/jobs/query log in PostgreSQL; replace the demo `role` field with real auth (SSO) and HR-only Flow 1 endpoints; swap lexical reranking for a cross-encoder.
 - Add an evaluation set of employee questions to measure retrieval quality before enabling LLM generation.
 
 Built by Tariq Jameel — BS Software Engineering, CECOS University Peshawar. Sample policies are fictional demo data.

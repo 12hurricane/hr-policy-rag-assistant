@@ -22,7 +22,7 @@ def fresh_service() -> RagService:
 class TestFlow1PrepareDocuments(unittest.TestCase):
     def test_sample_policies_indexed_with_done_jobs(self):
         svc = fresh_service()
-        self.assertEqual(len(svc.list_documents()), 4)
+        self.assertEqual(len(svc.list_documents()), 5)
         self.assertTrue(all(j.status == JobStatus.DONE for j in svc.jobs))
         self.assertGreater(svc.index.stats()["chunks_indexed"], 8)
 

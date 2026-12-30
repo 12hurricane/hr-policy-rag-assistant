@@ -45,6 +45,20 @@ class TestApi(unittest.TestCase):
         r = self.client.post("/ask", json={"question": "How much is a parking permit?"})
         self.assertNotIn("1,000", r.json()["answer"])
 
+    def test_role_access_and_query_logs(self):
+        q = {"question": "What is the employee annual bonus percentage?"}
+        r = self.client.post("/ask", json={**q, "role": "contractor"})
+        self.assertFalse(r.json()["grounded"])
+        r = self.client.post("/ask", json={**q, "role": "employee"})
+        self.assertTrue(r.json()["grounded"])
+        self.assertEqual(r.json()["citations"][0]["version"], 1)
+        logs = self.client.get("/query-logs").json()
+        self.assertTrue(any(not e["grounded"] and e["role"] == "contractor"
+                            for e in logs))
+        self.assertTrue(any(e["sources"] and
+                            e["sources"][0]["document_title"] == "Bonus Policy"
+                            for e in logs))
+
 
 if __name__ == "__main__":
     unittest.main()

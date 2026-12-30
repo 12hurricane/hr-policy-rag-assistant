@@ -1,4 +1,9 @@
-"""Search index shared by both flows (Flow 1 writes it, Flow 2 reads it)."""
+"""Search index shared by both flows (Flow 1 writes it, Flow 2 reads it).
+
+Part 5: the index holds only the CURRENT version of each policy, with
+its access rules. Updating replaces (retires) the old version's chunks;
+search filters by role so restricted passages are never retrieved.
+"""
 from __future__ import annotations
 
 import threading
@@ -51,12 +56,16 @@ class SearchIndex:
         }
 
     # ---- Flow 2 reads --------------------------------------------------
-    def search(self, query: str, top_k: int = 4) -> list[tuple[Chunk, float]]:
+    def search(self, query: str, top_k: int = 4,
+               role: str | None = None) -> list[tuple[Chunk, float]]:
         with self._lock:
             qvec = self.embedder.embed(query)
             scored = [
                 (self._chunks[cid], cosine(qvec, vec))
                 for cid, vec in self._vectors.items()
+                # Access rules first: a contractor never retrieves the
+                # bonus policy, so reranking/generation never see it.
+                if role is None or role in self._chunks[cid].allowed_roles
             ]
         scored = [(c, s) for c, s in scored if s > 0]
         scored.sort(key=lambda pair: pair[1], reverse=True)

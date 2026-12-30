@@ -31,6 +31,13 @@ def _sections(text: str) -> list[tuple[str, str]]:
     return [(h, b) for h, b in parts if b]
 
 
+def _chunk(doc: Document, text: str, heading: str, position: int) -> Chunk:
+    # Every chunk carries the document version + access rules, so the
+    # index can store "version 3, employees only" and retire version 2.
+    return Chunk(doc.id, doc.title, text, heading, position,
+                 version=doc.version, allowed_roles=doc.allowed_roles)
+
+
 def chunk_document(doc: Document) -> list[Chunk]:
     chunks: list[Chunk] = []
     position = 0
@@ -39,17 +46,17 @@ def chunk_document(doc: Document) -> list[Chunk]:
         current = ""
         for para in paragraphs:
             if current and len(current) + len(para) + 2 > MAX_CHARS:
-                chunks.append(Chunk(doc.id, doc.title, current, heading, position))
+                chunks.append(_chunk(doc, current, heading, position))
                 position += 1
                 current = current[-OVERLAP_CHARS:] + "\n\n" + para
             else:
                 current = f"{current}\n\n{para}" if current else para
             # A single very long paragraph: hard-split it.
             while len(current) > MAX_CHARS * 2:
-                chunks.append(Chunk(doc.id, doc.title, current[:MAX_CHARS], heading, position))
+                chunks.append(_chunk(doc, current[:MAX_CHARS], heading, position))
                 position += 1
                 current = current[MAX_CHARS - OVERLAP_CHARS:]
         if current.strip():
-            chunks.append(Chunk(doc.id, doc.title, current.strip(), heading, position))
+            chunks.append(_chunk(doc, current.strip(), heading, position))
             position += 1
     return chunks
