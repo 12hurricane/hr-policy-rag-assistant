@@ -3,7 +3,7 @@
 Default: extractive — quote the permitted passages and cite document,
 section and version. No API key, never invents.
 Optional: an LLM writes the answer from the built prompt (passages
-only), enabled with USE_LLM=1 + OPENAI_API_KEY; any failure falls back
+only), enabled with USE_LLM=1 + GROQ_API_KEY (preferred) or OPENAI_API_KEY; any failure falls back
 to the extractive answer.
 """
 from __future__ import annotations
@@ -27,16 +27,19 @@ def extractive_answer(citations: list[Citation]) -> str:
 
 
 def llm_answer(prompt: Prompt) -> str | None:  # pragma: no cover - needs a key
-    api_key = os.getenv("OPENAI_API_KEY")
+    groq_key = os.getenv("GROQ_API_KEY")
+    api_key = groq_key or os.getenv("OPENAI_API_KEY")
     if not api_key or os.getenv("USE_LLM", "").lower() not in {"1", "true", "yes"}:
         return None
-    payload = {
-        "model": os.getenv("OPENAI_MODEL", "gpt-4o-mini"),
-        "messages": prompt.messages(),
-        "temperature": 0,
-    }
+    if groq_key:
+        url = "https://api.groq.com/openai/v1/chat/completions"
+        model = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
+    else:
+        url = "https://api.openai.com/v1/chat/completions"
+        model = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+    payload = {"model": model, "messages": prompt.messages(), "temperature": 0}
     req = urllib.request.Request(
-        "https://api.openai.com/v1/chat/completions",
+        url,
         data=json.dumps(payload).encode(),
         headers={"Authorization": f"Bearer {api_key}",
                  "Content-Type": "application/json"},

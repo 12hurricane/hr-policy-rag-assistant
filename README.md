@@ -135,3 +135,7 @@ Dockerfile
 - Add an evaluation set of employee questions to measure retrieval quality before enabling LLM generation.
 
 Built by Tariq Jameel — BS Software Engineering, CECOS University Peshawar. Sample policies are fictional demo data.
+
+
+## Groq LLM (optional)
+Set `USE_LLM=1`, `GROQ_API_KEY=<your key>` and optionally `GROQ_MODEL=llama-3.3-70b-versatile` in your environment (never commit the key). Without it, extractive cited answers are used.
