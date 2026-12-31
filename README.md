@@ -105,7 +105,7 @@ The LLM is instructed to answer **only** from the retrieved passages and cite th
 python -m pytest -q
 ```
 
-25 tests cover both flows plus the Part 5 scenarios: indexing, section-aware chunking, version increment + retired versions, a question right after an update using only the new version, contractor excluded from the restricted bonus policy while employee/manager/hr are allowed, carryover reranked first, prompt building, query logging (including no-permitted-source), withdrawn policies never being cited, and refusing to guess.
+34 tests cover both flows, the Part 5 scenarios, and Module 11 failures/testing (`tests/test_failures.py` + `app/evaluation.py`): one test per failure card — outdated version never cited, right document/section retrieved first, generation faithfulness (no invented numbers), garbled parser output detected, above-clearance content never reaching a contractor, and refusing to invent when nothing is found — plus a fixed eval set measuring **search quality separately from faithfulness**, which flags regressions after a policy change. Known gap the eval exposed: TF-IDF has no stemming, so 'expense' does not match 'expenses'; hybrid/keyword search is the fix. The original scenarios: indexing, section-aware chunking, version increment + retired versions, a question right after an update using only the new version, contractor excluded from the restricted bonus policy while employee/manager/hr are allowed, carryover reranked first, prompt building, query logging (including no-permitted-source), withdrawn policies never being cited, and refusing to guess.
 
 ## Project structure
 
@@ -121,6 +121,7 @@ app/
   embeddings.py  TF-IDF (default) / hash / OpenAI (optional)
   index.py       shared search index
   models.py      Document (version, retired, allowed_roles), Chunk, Citation, QueryLog
+  evaluation.py  failure diagnosis (symptom -> part -> fix) + eval test set
 data/policies/   sample policies (leave+carryover, expenses, travel, safety, restricted bonus)
 tests/           flow + API tests
 demo.py          CLI demo
@@ -132,7 +133,7 @@ Dockerfile
 - Move reindex jobs to a queue (Celery/RQ) so uploads return immediately.
 - Swap the in-memory index for pgvector/Qdrant behind the same `SearchIndex` interface.
 - Persist documents/jobs/query log in PostgreSQL; replace the demo `role` field with real auth (SSO) and HR-only Flow 1 endpoints; swap lexical reranking for a cross-encoder.
-- Add an evaluation set of employee questions to measure retrieval quality before enabling LLM generation.
+- Grow the eval set with real employee questions before enabling LLM generation; add stemming/hybrid search (see Tests).
 
 Built by Tariq Jameel — BS Software Engineering, CECOS University Peshawar. Sample policies are fictional demo data.
 
