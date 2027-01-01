@@ -140,3 +140,13 @@ Built by Tariq Jameel — BS Software Engineering, CECOS University Peshawar. Sa
 
 ## Groq LLM (optional)
 Set `USE_LLM=1`, `GROQ_API_KEY=<your key>` and optionally `GROQ_MODEL=llama-3.3-70b-versatile` in your environment (never commit the key). Without it, extractive cited answers are used.
+
+## Used by the invoice agent (`check_policy`)
+
+The [invoice-agent](https://github.com/12hurricane/invoice-agent) calls
+`POST /ask` as role `manager` with an approval-limits/receipt question
+before drafting an invoice approval. It only drafts when this service
+returns `grounded: true` with citations; an ungrounded answer or an
+unreachable RAG sends the invoice to a human clerk. The contract is
+pinned by `tests/test_invoice_agent_integration.py` (sample Expenses
+Policy, "Approval Limits" section).
